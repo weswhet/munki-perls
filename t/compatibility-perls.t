@@ -99,12 +99,41 @@ local $/;
 my $profile_bytes = <$profile_fh>;
 close $profile_fh;
 
+my $directory_calls = 0;
 is($mdm_managed_user->(
     profile_output => $profile_bytes,
+    identity_lookup => sub { return 'alice' },
+    directory_search => sub {
+        $directory_calls++;
+        return (0, '');
+    },
+), 'alice', 'native identity lookup avoids dscl');
+is($directory_calls, 0, 'directory fallback was not called');
+
+is($mdm_managed_user->(
+    profile_output => $profile_bytes,
+    identity_lookup => sub { return undef },
     directory_search => sub { return (1, "alice\tGeneratedUID = $uuid\n") },
-), 'alice', 'managed UUID is resolved to a local username');
+), 'alice', 'native miss falls back to the directory lookup');
 is($mdm_managed_user->(
     profile_output => $profile_bytes,
+    identity_lookup => sub { die "injected native failure\n" },
+    directory_search => sub { return (1, "alice\tGeneratedUID = $uuid\n") },
+), 'alice', 'native exception falls back to the directory lookup');
+is($mdm_managed_user->(
+    profile_output => $profile_bytes,
+    identity_lookup => sub { return undef },
     directory_search => sub { return (0, '') },
-), $uuid, 'unresolved managed UUID is retained');
-is($mdm_managed_user->(profile_output => '<not plist>'), 'NONE', 'missing managed user returns NONE');
+), $uuid, 'native miss and failed directory lookup retain the UUID');
+is($mdm_managed_user->(
+    profile_output => '<not plist>',
+    identity_lookup => sub { die "must not be called\n" },
+), 'NONE', 'malformed profiler data returns NONE');
+is($mdm_managed_user->(
+    profile_output => <<'EMPTY_PROFILE',
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><array></array></plist>
+EMPTY_PROFILE
+    identity_lookup => sub { die "must not be called\n" },
+), 'NONE', 'profiler data without a managed UUID returns NONE');

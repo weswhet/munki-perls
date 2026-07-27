@@ -13,6 +13,7 @@ use MunkiPerls qw(
     parse_plist_output run_command system_profiler_snapshot system_version
     write_plist_file
 );
+use MunkiPerls::Native qw(physical_memory_bytes);
 
 our @EXPORT_OK = qw(
     cached_hardware_snapshot collect_hardware_snapshot
@@ -23,6 +24,8 @@ our @EXPORT_OK = qw(
 
 use constant HARDWARE_CACHE_SCHEMA_VERSION => 1;
 use constant NS_PROPERTY_LIST_XML_FORMAT_V1_0 => 100;
+
+my %PROCESS_HARDWARE_SNAPSHOTS;
 
 my @RELEASES = (
     {
@@ -557,9 +560,29 @@ sub collect_hardware_snapshot {
     my $cpu_frequency_mhz = defined($options{cpu_frequency_mhz})
         ? $options{cpu_frequency_mhz}
         : int(($sysctl->('hw.cpufrequency') || 0) / 1_000_000);
-    my $ram_mb = defined($options{ram_mb})
-        ? $options{ram_mb}
-        : int(($sysctl->('hw.memsize') || 0) / (1024 * 1024));
+    my $ram_mb;
+    if (defined $options{ram_mb}) {
+        $ram_mb = $options{ram_mb};
+    } else {
+        my $memory_bytes;
+        if (ref($options{sysctl_values}) eq 'HASH'
+                && exists $options{sysctl_values}{'hw.memsize'}) {
+            $memory_bytes = $options{sysctl_values}{'hw.memsize'};
+        } elsif ($options{physical_memory_probe}) {
+            $memory_bytes = eval {
+                $options{physical_memory_probe}->()
+            };
+        } else {
+            $memory_bytes = physical_memory_bytes();
+        }
+
+        if (!defined($memory_bytes)
+                || "$memory_bytes" !~ /\A[0-9]+\z/
+                || $memory_bytes <= 0) {
+            $memory_bytes = _sysctl('hw.memsize');
+        }
+        $ram_mb = int(($memory_bytes || 0) / (1024 * 1024));
+    }
 
     my $virtual;
     if (defined $options{is_virtual}) {
@@ -671,7 +694,7 @@ sub _write_snapshot_cache {
     );
 }
 
-sub cached_hardware_snapshot {
+sub _load_or_collect_hardware_snapshot {
     my ($output_path, %options) = @_;
     die "Output path is required for hardware caching\n"
         unless defined($output_path) && length($output_path);
@@ -700,6 +723,37 @@ sub cached_hardware_snapshot {
         eval { $writer->($cache_path, $boot_identifier, $snapshot) };
     }
     close $lock;
+    return $snapshot;
+}
+
+sub cached_hardware_snapshot {
+    my ($output_path, %options) = @_;
+    die "Output path is required for hardware caching\n"
+        unless defined($output_path) && length($output_path);
+
+    my $has_process_cache = exists $options{process_cache};
+    my $process_cache = $has_process_cache
+        ? delete $options{process_cache}
+        : undef;
+
+    if ($has_process_cache) {
+        die "process_cache must be a hash reference\n"
+            unless ref($process_cache) eq 'HASH';
+    } elsif (!keys %options) {
+        $process_cache = \%PROCESS_HARDWARE_SNAPSHOTS;
+    }
+
+    if ($process_cache
+            && exists $process_cache->{$output_path}) {
+        return $process_cache->{$output_path};
+    }
+
+    my $snapshot = _load_or_collect_hardware_snapshot(
+        $output_path, %options
+    );
+    if ($process_cache) {
+        $process_cache->{$output_path} = $snapshot;
+    }
     return $snapshot;
 }
 

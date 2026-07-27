@@ -67,6 +67,11 @@ unlike($listing, qr{\./macos_upgrade_supported\.pl}, 'package excludes removed a
 like($listing, qr{\./lib/MunkiPerls\.pm}, 'package contains shared Foundation runtime');
 like(
     $listing,
+    qr{\./lib/MunkiPerls/Native\.pm\s+100644\b},
+    'package contains the native Objective-C adapter'
+);
+like(
+    $listing,
     qr{\./lib/MunkiPerls/Plugins\.pm\s+100644\b},
     'package contains the plugin runtime'
 );
