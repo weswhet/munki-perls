@@ -341,6 +341,22 @@ my $fixture_memory_snapshot = collect_hardware_snapshot(
 is($fixture_memory_snapshot->{ram_mb}, 4096, 'hw.memsize fixture takes precedence over native memory');
 is($memory_probe_calls, 0, 'hw.memsize fixture skips the native memory probe');
 
+my $zero_fixture_snapshot;
+{
+    no warnings 'redefine';
+    local *MunkiPerls::Upgrade::_sysctl = sub {
+        die "live sysctl must not replace a memory fixture\n";
+    };
+    $zero_fixture_snapshot = collect_hardware_snapshot(
+        %memory_options,
+        sysctl_values => { 'hw.memsize' => 0 },
+        physical_memory_probe => sub {
+            die "native memory must not replace a sysctl fixture\n";
+        },
+    );
+}
+is($zero_fixture_snapshot->{ram_mb}, 0, 'zero hw.memsize fixture remains hermetic');
+
 my @invalid_memory_probes = (
     [undef, 'undefined'],
     [0, 'zero'],

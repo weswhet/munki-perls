@@ -196,12 +196,47 @@ for (1 .. 2) {
 }
 is($independent_calls, 2, 'injected calls do not implicitly use process memoization');
 
+my $default_cache_collections = 0;
+my $default_cache_output = "$directory/default-cache/ConditionalItems.plist";
+for (1 .. 2) {
+    cached_hardware_snapshot(
+        $default_cache_output,
+        use_default_process_cache => 1,
+        boot_identifier => '',
+        collector => sub {
+            $default_cache_collections++;
+            return snapshot(13);
+        },
+    );
+}
+is(
+    $default_cache_collections, 1,
+    'injected calls can explicitly use the default process cache'
+);
+
+my $bypassed_cache_collections = 0;
+for (1 .. 2) {
+    cached_hardware_snapshot(
+        "$directory/bypassed-cache/ConditionalItems.plist",
+        use_default_process_cache => 0,
+        boot_identifier => '',
+        collector => sub {
+            $bypassed_cache_collections++;
+            return snapshot(14);
+        },
+    );
+}
+is(
+    $bypassed_cache_collections, 2,
+    'callers can explicitly bypass the default process cache'
+);
+
 eval {
     cached_hardware_snapshot(
         $output,
         process_cache => [],
         boot_identifier => '',
-        collector => sub { return snapshot(13) },
+        collector => sub { return snapshot(15) },
     );
 };
 like($@, qr/process_cache must be a hash reference/, 'invalid process cache is rejected');

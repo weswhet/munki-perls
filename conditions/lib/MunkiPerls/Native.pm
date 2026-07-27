@@ -78,8 +78,16 @@ sub local_username_for_uuid {
 }
 
 sub physical_memory_bytes {
+    my $info = eval { NSProcessInfo->processInfo() };
+    return if $@ || !_valid_object($info);
+
+    my $has_selector = eval {
+        $info->respondsToSelector_('physicalMemory');
+    };
+    return unless $has_selector;
+
     my $bytes = eval {
-        NSProcessInfo->processInfo()->physicalMemory();
+        $info->physicalMemory();
     };
 
     return if $@;

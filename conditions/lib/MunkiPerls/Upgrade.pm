@@ -565,8 +565,10 @@ sub collect_hardware_snapshot {
         $ram_mb = $options{ram_mb};
     } else {
         my $memory_bytes;
-        if (ref($options{sysctl_values}) eq 'HASH'
-                && exists $options{sysctl_values}{'hw.memsize'}) {
+        my $has_memory_fixture =
+            ref($options{sysctl_values}) eq 'HASH'
+                && exists $options{sysctl_values}{'hw.memsize'};
+        if ($has_memory_fixture) {
             $memory_bytes = $options{sysctl_values}{'hw.memsize'};
         } elsif ($options{physical_memory_probe}) {
             $memory_bytes = eval {
@@ -576,9 +578,10 @@ sub collect_hardware_snapshot {
             $memory_bytes = physical_memory_bytes();
         }
 
-        if (!defined($memory_bytes)
+        if (!$has_memory_fixture
+                && (!defined($memory_bytes)
                 || "$memory_bytes" !~ /\A[0-9]+\z/
-                || $memory_bytes <= 0) {
+                || $memory_bytes <= 0)) {
             $memory_bytes = _sysctl('hw.memsize');
         }
         $ram_mb = int(($memory_bytes || 0) / (1024 * 1024));
@@ -735,11 +738,24 @@ sub cached_hardware_snapshot {
     my $process_cache = $has_process_cache
         ? delete $options{process_cache}
         : undef;
+    my $has_default_cache_option =
+        exists $options{use_default_process_cache};
+    my $use_default_process_cache = $has_default_cache_option
+        ? delete $options{use_default_process_cache}
+        : undef;
 
     if ($has_process_cache) {
+        die "process_cache conflicts with use_default_process_cache\n"
+            if $has_default_cache_option;
         die "process_cache must be a hash reference\n"
             unless ref($process_cache) eq 'HASH';
+    } elsif ($has_default_cache_option) {
+        $process_cache = \%PROCESS_HARDWARE_SNAPSHOTS
+            if $use_default_process_cache;
     } elsif (!keys %options) {
+        # Option-free plugin calls use the shared cache. Injected calls remain
+        # independent unless they opt in with process_cache or
+        # use_default_process_cache.
         $process_cache = \%PROCESS_HARDWARE_SNAPSHOTS;
     }
 
