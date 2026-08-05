@@ -29,6 +29,30 @@ jobs:
       - uses: actions/checkout@v7
       - name: Verify runner architecture
         run: test "$(uname -m)" = "${{ matrix.architecture }}"
+      - name: Build zopfli from source
+        # Homebrew's zopfli formula is deprecated (upstream google/zopfli is
+        # archived) and due to be disabled, so this builds the zopfli-1.0.3
+        # tag directly instead of depending on that formula's lifecycle.
+        # It's a small, dependency-free C project; Xcode's command line
+        # tools are enough. Every byte counts, but not enough to fail the
+        # build over: if any of this doesn't work, build-pkg.pl just ships
+        # pkgbuild's own gzip, exactly as if this step had never run.
+        id: zopfli
+        continue-on-error: true
+        env:
+          ZOPFLI_TARBALL_SHA256: 09a9732e11975455921a7ec22cad75ca42ed3ea4c9cbe3ccff09750a77e03bcb
+        run: |
+          commit=bd64b2f0553d4f1ef4e6627647c5d9fc8c71ffc0
+          archive="$RUNNER_TEMP/zopfli-src.tar.gz"
+          curl --fail --location --silent --show-error \
+            --output "$archive" \
+            "https://github.com/google/zopfli/archive/$commit.tar.gz"
+          printf '%s  %s\n' "$ZOPFLI_TARBALL_SHA256" "$archive" | shasum -a 256 --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          make -C "$RUNNER_TEMP/zopfli-$commit" zopfli
+          mkdir -p "$RUNNER_TEMP/bin"
+          cp "$RUNNER_TEMP/zopfli-$commit/zopfli" "$RUNNER_TEMP/bin/zopfli"
+          echo "bin=$RUNNER_TEMP/bin/zopfli" >> "$GITHUB_OUTPUT"
       - name: Syntax check
         run: |
           while IFS= read -r file; do
@@ -36,8 +60,18 @@ jobs:
           done < <(find conditions tools t -type f \
             \( -name '*.pl' -o -name '*.pm' -o -name '*.t' \) -print)
       - name: Test
+        # build-pkg.pl's own test suite (t/package.t) exercises zopfli
+        # discovery through PATH directly, which is the documented local-
+        # dev behavior; it does not need or use MUNKI_PERLS_ZOPFLI.
         run: /usr/bin/prove -lr t
       - name: Build and inspect package
+        env:
+          # Passed explicitly rather than adding the built binary to PATH:
+          # if the "Build zopfli from source" step above failed, this output
+          # is empty, and build-pkg.pl must treat that as "zopfli is not
+          # available", not go looking for some other same-named binary
+          # that might already be reachable on the runner's PATH.
+          MUNKI_PERLS_ZOPFLI: ${{ steps.zopfli.outputs.bin }}
         run: |
           tools/build-pkg.pl --output "$RUNNER_TEMP/munki-perls-0.1.0.pkg"
           /usr/sbin/pkgutil --expand "$RUNNER_TEMP/munki-perls-0.1.0.pkg" "$RUNNER_TEMP/expanded"
@@ -203,6 +237,25 @@ jobs:
           version="0.1.${GITHUB_RUN_NUMBER}"
           printf 'version=%s\ntag=v%s\npackage=%s/munki-perls-%s.pkg\n' \
             "$version" "$version" "$RUNNER_TEMP" "$version" >> "$GITHUB_OUTPUT"
+      - name: Build zopfli from source
+        # See the perl-latest job for why this builds from a pinned source
+        # commit instead of relying on Homebrew's deprecated formula.
+        id: zopfli
+        continue-on-error: true
+        env:
+          ZOPFLI_TARBALL_SHA256: 09a9732e11975455921a7ec22cad75ca42ed3ea4c9cbe3ccff09750a77e03bcb
+        run: |
+          commit=bd64b2f0553d4f1ef4e6627647c5d9fc8c71ffc0
+          archive="$RUNNER_TEMP/zopfli-src.tar.gz"
+          curl --fail --location --silent --show-error \
+            --output "$archive" \
+            "https://github.com/google/zopfli/archive/$commit.tar.gz"
+          printf '%s  %s\n' "$ZOPFLI_TARBALL_SHA256" "$archive" | shasum -a 256 --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          make -C "$RUNNER_TEMP/zopfli-$commit" zopfli
+          mkdir -p "$RUNNER_TEMP/bin"
+          cp "$RUNNER_TEMP/zopfli-$commit/zopfli" "$RUNNER_TEMP/bin/zopfli"
+          echo "bin=$RUNNER_TEMP/bin/zopfli" >> "$GITHUB_OUTPUT"
       - name: Import package signing certificate
         env:
           INSTALLER_CERTIFICATE_P12: ${{ secrets.INSTALLER_CERTIFICATE_P12 }}
@@ -228,6 +281,11 @@ jobs:
           security list-keychains -d user -s "$keychain"
           rm -f "$certificate"
       - name: Build release package
+        env:
+          # See the perl-latest job: passed explicitly rather than via
+          # PATH, so a failed zopfli build can't be silently substituted
+          # with some other same-named binary already on the runner.
+          MUNKI_PERLS_ZOPFLI: ${{ steps.zopfli.outputs.bin }}
         run: |
           tools/build-pkg.pl \
             --version "${{ steps.release.outputs.version }}" \

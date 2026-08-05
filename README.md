@@ -55,7 +55,7 @@ implementation need not be an event.
 | **Output** | Munki's configured `ManagedInstallDir/ConditionalItems.plist` |
 | **Dependencies** | Apple's stock Perl, `Foundation`, and `PerlObjCBridge` |
 | **Writes** | Sidecar-locked and atomically replaced through Foundation |
-| **Distribution** | Unsigned `.pkg` from each successful `main` release |
+| **Distribution** | Developer ID-signed `.pkg` from each successful `main` release |
 
 ## What it knows
 
@@ -301,13 +301,13 @@ bare scalar members are treated as strings.
 
 ## Upgrade compatibility
 
-Each upgrade plugin emits one boolean perl, evaluated against a single
-allow-list schema shared by all seventeen releases. Every release declares an
-`allow` list of conditions (a `model`, a `hardware_target`, or a `cpu` family
-and minimum clock speed, optionally combined with `all` for AND semantics),
-and a Mac is eligible if it matches at least one of them. The upgrade plugins
-share a reboot-scoped hardware snapshot and evaluate their named result in
-the same order:
+One plugin, `upgrade_supported.pl`, emits one boolean perl per eligible
+release, evaluated against a single allow-list schema shared by all
+seventeen. Every release declares an `allow` list of conditions (a `model`,
+a `hardware_target`, or a `cpu` family and minimum clock speed, optionally
+combined with `all` for AND semantics), and a Mac is eligible if it matches
+at least one of them. All seventeen share one reboot-scoped hardware
+snapshot and evaluate their named result in the same order:
 
 1. A Mac already at or above the target omits that release's perl instead of
    reporting `false`.
@@ -405,9 +405,9 @@ npm run preview   # serve the production output
 Foundation, validates and deduplicates `SupportedDeviceModels`, and prints a
 sorted Perl `qw(...)` table.
 
-`tools/build-pkg.pl` stages the payload with native Perl file APIs and invokes
-only `/usr/bin/pkgbuild`. The tool is Perl 5.8.6-compatible, but packages must
-be built on a newer host that provides `pkgbuild`; Tiger and Leopard are
+`tools/build-pkg.pl` stages the payload with native Perl file APIs and hands
+it to `/usr/bin/pkgbuild`. The tool is Perl 5.8.6-compatible, but packages
+must be built on a newer host that provides `pkgbuild`; Tiger and Leopard are
 supported installation targets, not package build hosts, and asking a G5 to
 run `pkgbuild` would be a poor use of everyone's afternoon. By default it
 creates an unsigned package with identifier `com.github.weswhet.munki-perls`,
@@ -420,6 +420,25 @@ tools/build-pkg.pl --version 0.1.42 \
   --sign "Developer ID Installer: Wesley Whetstone (2D8XQ77EBQ)" \
   --output /tmp/munki-perls-0.1.42.pkg
 ```
+
+If `zopfli` is on `PATH`, the built package's payload gets a second pass:
+unpacked, recompressed with zopfli's considerably more stubborn DEFLATE
+search, verified byte-for-byte against the original before it's trusted, and
+repacked. The output is still perfectly ordinary gzip, so nothing downstream
+needs to know or care, it just arrives a few hundred bytes lighter. This
+project has diligently reduced how many system commands it shells out to,
+consolidated how many times it asks `system_profiler` the same question, and
+now also squeezes the installer a little harder than strictly necessary.
+Every byte counts. When `zopfli` isn't installed, the build proceeds exactly
+as before; this is a bonus, not a requirement.
+
+Setting `MUNKI_PERLS_ZOPFLI=/path/to/zopfli` pins the exact binary to use and
+skips the `PATH` search entirely, including the fallback: an empty or
+nonexistent path means "not available," not "go look around for something
+else with the same name." CI sets this to the binary it just downloaded,
+checksummed, and built for itself, rather than trusting whatever else might
+already be sitting on the runner's `PATH`. Everyday local use doesn't need
+it; a `zopfli` on `PATH` is picked up automatically.
 
 After all three Perl-version jobs pass, every push to `main` uses the
 workflow run number to build version `0.1.N`, creates tag `v0.1.N`, and
