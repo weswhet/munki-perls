@@ -457,8 +457,8 @@ find conditions tools t -type f \
 ```
 
 CI runs three Perl versions in parallel, one job per version, across every
-standard GitHub-hosted macOS image: ARM on `macos-14`, `macos-15`, and
-`macos-26`, plus Intel on `macos-15-intel` and `macos-26-intel`.
+standard GitHub-hosted macOS image: ARM on `macos-15`, `macos-26`, and
+`xcode-27` (macOS 27), plus Intel on `macos-15-intel` and `macos-26-intel`.
 `perl-latest` uses each image's own system Perl, currently 5.34.1. `perl-5-8-6`
 and `perl-5-8-8` each install a checksum-pinned build of the exact Perl that
 Tiger and Leopard shipped, respectively, since no GitHub-hosted image is old
