@@ -7,7 +7,9 @@ use Test::More 'no_plan';
 use lib 'conditions/lib';
 use Foundation;
 use MunkiPerls qw(
-    foundation_array foundation_dictionary foundation_string write_plist_file
+    foundation_array foundation_dictionary foundation_string
+    managed_install_dir managed_installs_preferences objc_string
+    write_plist_file
 );
 use MunkiPerls::Plugins qw(load_plugin);
 
@@ -36,8 +38,54 @@ my $domain = foundation_dictionary();
 $domain->setObject_forKey_(
     foundation_string('canary'), foundation_string('ClientIdentifier')
 );
-is($client_id->(domain => $domain), 'canary', 'client_id reads Munki ClientIdentifier');
-is($client_id->(domain => foundation_dictionary()), '', 'missing ClientIdentifier returns an empty string');
+is($client_id->(preferences => $domain), 'canary', 'client_id reads Munki ClientIdentifier');
+is($client_id->(preferences => foundation_dictionary()), '', 'missing ClientIdentifier returns an empty string');
+
+my $install_dir_domain = foundation_dictionary();
+$install_dir_domain->setObject_forKey_(
+    foundation_string('/Volumes/Data/Managed Installs'),
+    foundation_string('ManagedInstallDir')
+);
+is(
+    managed_install_dir(preferences => $install_dir_domain),
+    '/Volumes/Data/Managed Installs',
+    'managed_install_dir reads a configured ManagedInstallDir'
+);
+is(
+    managed_install_dir(preferences => foundation_dictionary()),
+    '/Library/Managed Installs',
+    'managed_install_dir falls back to the Munki default'
+);
+
+my $standard = NSUserDefaults->standardUserDefaults();
+for my $version (qw(10.9 10.15.7 26.1)) {
+    my $suite = managed_installs_preferences(version => $version);
+    ok($suite && $$suite, "$version gets a ManagedInstalls suite");
+    isnt($$suite, $$standard, "$version leaves the standard defaults search list alone");
+}
+for my $version (qw(10.4.11 10.8.5)) {
+    my $suite = managed_installs_preferences(version => $version);
+    is($$suite, $$standard, "$version adds ManagedInstalls to the standard defaults");
+}
+
+# The suite must see every domain Munki itself reads, not only the running
+# user's persistent domain, so compare it with a direct read of the
+# any-user file whenever this host has one.
+my $system_client_id = '';
+my $system_plist = '/Library/Preferences/ManagedInstalls.plist';
+if (-r $system_plist) {
+    my $data = NSDictionary->dictionaryWithContentsOfFile_(
+        foundation_string($system_plist)
+    );
+    $system_client_id = objc_string(
+        $data->objectForKey_(foundation_string('ClientIdentifier'))
+    ) if $data && $$data;
+}
+SKIP: {
+    skip 'no ClientIdentifier in /Library/Preferences/ManagedInstalls.plist', 1
+        unless length $system_client_id;
+    is($client_id->(), $system_client_id, 'client_id reads the any-user ManagedInstalls domain');
+}
 
 my $directory = tempdir(CLEANUP => 1);
 my $profile_root = foundation_array();

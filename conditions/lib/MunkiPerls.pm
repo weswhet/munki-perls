@@ -18,7 +18,8 @@ use Foundation;
 our @EXPORT_OK = qw(
     perl_array perl_bool perl_dictionary perl_integer perl_real perl_string
     foundation_array foundation_dictionary foundation_string
-    load_plist_file managed_install_dir objc_string parse_plist_output
+    load_plist_file managed_install_dir managed_installs_preferences
+    managed_installs_value objc_string parse_plist_output
     run_command run_condition serialize_plist system_profiler_snapshot
     system_version validate_perls write_perls write_plist_file
 );
@@ -276,22 +277,47 @@ sub parse_plist_output {
     return $plist;
 }
 
-sub managed_install_dir {
-    my $fallback = '/Library/Managed Installs';
+# Munki reads its preferences with CFPreferencesCopyAppValue, which also
+# searches /Library/Preferences and managed preferences, not only the running
+# user's domain. -initWithSuiteName: performs the same lookup without changing
+# the process-wide search list, but it arrived in 10.9, so older systems add
+# the suite to the standard defaults instead.
+sub managed_installs_preferences {
+    my (%options) = @_;
+    my $version = defined($options{version})
+        ? $options{version}
+        : system_version();
+    my ($major, $minor) = split /\./, $version;
+    $major ||= 0;
+    $minor ||= 0;
+    if ($major > 10 || ($major == 10 && $minor >= 9)) {
+        return eval {
+            NSUserDefaults->alloc()->initWithSuiteName_(
+                foundation_string('ManagedInstalls')
+            );
+        };
+    }
+
     my $defaults = eval { NSUserDefaults->standardUserDefaults() };
-    return $fallback unless _valid_object($defaults);
+    return unless _valid_object($defaults);
+    eval { $defaults->addSuiteNamed_(foundation_string('ManagedInstalls')) };
+    return $defaults;
+}
 
-    my $domain = eval {
-        $defaults->persistentDomainForName_(
-            foundation_string('ManagedInstalls')
-        );
-    };
-    return $fallback unless _valid_object($domain);
+sub managed_installs_value {
+    my ($key, %options) = @_;
+    my $preferences = $options{preferences}
+        || managed_installs_preferences(%options);
+    return unless _valid_object($preferences);
+    return eval { $preferences->objectForKey_(foundation_string($key)) };
+}
 
-    my $value = eval {
-        $domain->objectForKey_(foundation_string('ManagedInstallDir'));
-    };
-    my $path = objc_string($value);
+sub managed_install_dir {
+    my (%options) = @_;
+    my $fallback = '/Library/Managed Installs';
+    my $path = objc_string(
+        managed_installs_value('ManagedInstallDir', %options)
+    );
     return length($path) ? $path : $fallback;
 }
 
