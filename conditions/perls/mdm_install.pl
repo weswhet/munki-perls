@@ -24,6 +24,11 @@ sub _date_epoch {
 
     my $text = objc_string($object);
     return unless length $text;
+    # system_profiler localizes the date and appends the canonical form, as
+    # in "Tuesday, August 18, 2026 at 9:58:08 AM Pacific Daylight Time
+    # (2026-08-18 16:58:08 +0000)".
+    $text = $1
+        if $text =~ /\((\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4})\)\s*\z/;
     if ($text =~ /\A(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:Z| ?([+-])(\d{2})(\d{2}))?\z/) {
         require Time::Local;
         my $epoch = Time::Local::timegm($6, $5, $4, $3, $2 - 1, $1);
@@ -66,6 +71,8 @@ sub _contains_mdm_payload {
             my $text = objc_string($value);
             return 1 if $key =~ /payload.*type/i
                 && $text eq 'com.apple.mdm';
+            # system_profiler names each payload item by its type.
+            return 1 if $key eq '_name' && $text eq 'com.apple.mdm';
             return 1 if _contains_mdm_payload($value);
         }
         return 0;

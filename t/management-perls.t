@@ -156,3 +156,49 @@ ok(write_plist_file($offset_path, $offset_root, 100), 'writes offset-date MDM pr
     now => 3600,
 );
 is($install_date, '1970-01-01T00:00:00Z', 'string MDM install dates honor timezone offsets');
+
+# Shaped like `system_profiler -xml SPConfigurationProfileDataType` on
+# current macOS: payloads are named by _name and the install date is
+# localized text with the canonical date in parentheses. The space before
+# AM/PM is U+202F NARROW NO-BREAK SPACE.
+my $nnbsp = "\xe2\x80\xaf";
+sub system_profiler_profile {
+    my ($name, $date, @payloads) = @_;
+    my $items = join '', map {
+        "<dict><key>_name</key><string>$_</string></dict>"
+    } @payloads;
+    return "<dict><key>_name</key><string>$name</string>"
+        . "<key>spconfigprofile_install_date</key><string>$date</string>"
+        . "<key>_items</key><array>$items</array></dict>";
+}
+my $system_profiler_output = '<?xml version="1.0" encoding="UTF-8"?>'
+    . '<plist version="1.0"><array><dict>'
+    . '<key>_dataType</key><string>SPConfigurationProfileDataType</string>'
+    . '<key>_items</key><array>'
+    . '<dict><key>_name</key><string>User (501) Configuration Profiles</string><key>_items</key><array>'
+    . system_profiler_profile(
+        'User Settings',
+        "Wednesday, November 11, 2026 at 9:43:42${nnbsp}PM Pacific Standard Time (2026-11-12 05:43:42 +0000)",
+        'com.apple.familycontrols.contentfilter',
+    )
+    . '</array></dict>'
+    . '<dict><key>_name</key><string>spconfigprofile_section_deviceconfigprofiles</string><key>_items</key><array>'
+    . system_profiler_profile(
+        'Office Wi-Fi',
+        "Wednesday, February 11, 2026 at 3:55:07${nnbsp}PM Pacific Standard Time (2026-02-11 23:55:07 +0000)",
+        'com.apple.wifi.managed',
+    )
+    . system_profiler_profile(
+        'MDM Enrollment',
+        "Tuesday, August 18, 2026 at 9:58:08${nnbsp}AM Pacific Daylight Time (2026-08-18 16:58:08 +0000)",
+        'com.apple.security.scep', 'com.apple.mdm',
+    )
+    . '</array></dict>'
+    . '</array></dict></array></plist>';
+
+($install_date, $hours_since_install) = $mdm_install->(
+    profile_output => $system_profiler_output,
+    now => 1787072288 + 2524 * 3600,
+);
+is($install_date, '2026-08-18T16:58:08Z', 'system_profiler MDM profile install date is found');
+is($hours_since_install, 2524, 'system_profiler MDM profile install age is counted');
