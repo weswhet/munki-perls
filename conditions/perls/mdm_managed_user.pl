@@ -7,6 +7,7 @@ use MunkiPerls qw(
     perl_string objc_string parse_plist_output run_command
     system_profiler_snapshot
 );
+use MunkiPerls::Native qw(local_username_for_uuid);
 
 sub _managed_uuid_in_object {
     my ($object) = @_;
@@ -57,6 +58,12 @@ sub mdm_managed_user {
     my $plist = parse_plist_output($output);
     my $uuid = _managed_uuid_in_object($plist);
     return 'NONE' unless defined $uuid;
+
+    my $identity_lookup = $options{identity_lookup}
+        || \&local_username_for_uuid;
+    my $username = eval { $identity_lookup->($uuid) };
+    return $username
+        if defined($username) && length($username);
 
     my ($search_ok, $search_output);
     if ($options{directory_search}) {

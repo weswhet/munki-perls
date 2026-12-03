@@ -294,6 +294,107 @@ my $arm_snapshot = collect_hardware_snapshot(
 );
 is($arm_snapshot->{cpu_type}, 'arm', 'cpu_type maps CPU_TYPE_ARM64 to arm');
 
+my %memory_options = (
+    version => '15.0',
+    profiler_output => $profiler_fixture,
+    hardware_target => 'J413AP',
+    cpu_type => 'arm',
+    cpu_family => '',
+    cpu_64bit => 1,
+    cpu_frequency_mhz => 3200,
+    is_virtual => 0,
+);
+
+my $native_memory_snapshot = collect_hardware_snapshot(
+    %memory_options,
+    physical_memory_probe => sub { return 8 * 1024 * 1024 * 1024 },
+);
+is($native_memory_snapshot->{ram_mb}, 8192, 'native memory bytes are converted to MiB');
+
+my $memory_probe_calls = 0;
+my $explicit_memory_snapshot;
+{
+    no warnings 'redefine';
+    local *MunkiPerls::Upgrade::_sysctl = sub {
+        die "sysctl must not be called for explicit RAM\n";
+    };
+    $explicit_memory_snapshot = collect_hardware_snapshot(
+        %memory_options,
+        ram_mb => 4096,
+        physical_memory_probe => sub {
+            $memory_probe_calls++;
+            return 1;
+        },
+    );
+}
+is($explicit_memory_snapshot->{ram_mb}, 4096, 'explicit ram_mb is preserved');
+is($memory_probe_calls, 0, 'explicit ram_mb skips the native memory probe');
+
+my $fixture_memory_snapshot = collect_hardware_snapshot(
+    %memory_options,
+    sysctl_values => { 'hw.memsize' => 4 * 1024 * 1024 * 1024 },
+    physical_memory_probe => sub {
+        $memory_probe_calls++;
+        return 1;
+    },
+);
+is($fixture_memory_snapshot->{ram_mb}, 4096, 'hw.memsize fixture takes precedence over native memory');
+is($memory_probe_calls, 0, 'hw.memsize fixture skips the native memory probe');
+
+my $zero_fixture_snapshot;
+{
+    no warnings 'redefine';
+    local *MunkiPerls::Upgrade::_sysctl = sub {
+        die "live sysctl must not replace a memory fixture\n";
+    };
+    $zero_fixture_snapshot = collect_hardware_snapshot(
+        %memory_options,
+        sysctl_values => { 'hw.memsize' => 0 },
+        physical_memory_probe => sub {
+            die "native memory must not replace a sysctl fixture\n";
+        },
+    );
+}
+is($zero_fixture_snapshot->{ram_mb}, 0, 'zero hw.memsize fixture remains hermetic');
+
+my @invalid_memory_probes = (
+    [undef, 'undefined'],
+    [0, 'zero'],
+    ['not-bytes', 'malformed'],
+);
+for my $case (@invalid_memory_probes) {
+    my ($probe_value, $description) = @{$case};
+    my $fallback_snapshot;
+    {
+        no warnings 'redefine';
+        local *MunkiPerls::Upgrade::_sysctl = sub {
+            my ($name) = @_;
+            return 2 * 1024 * 1024 * 1024 if $name eq 'hw.memsize';
+            return '';
+        };
+        $fallback_snapshot = collect_hardware_snapshot(
+            %memory_options,
+            physical_memory_probe => sub { return $probe_value },
+        );
+    }
+    is($fallback_snapshot->{ram_mb}, 2048, "$description native memory falls back to sysctl");
+}
+
+my $exception_memory_snapshot;
+{
+    no warnings 'redefine';
+    local *MunkiPerls::Upgrade::_sysctl = sub {
+        my ($name) = @_;
+        return 2 * 1024 * 1024 * 1024 if $name eq 'hw.memsize';
+        return '';
+    };
+    $exception_memory_snapshot = collect_hardware_snapshot(
+        %memory_options,
+        physical_memory_probe => sub { die "injected memory failure\n" },
+    );
+}
+is($exception_memory_snapshot->{ram_mb}, 2048, 'native memory exception falls back to sysctl');
+
 ok(!defined(evaluate_upgrade_perl('sierra_upgrade_supported', { version => '10.12', is_virtual => 1 })),
     'a release already at its own target returns undef, not false');
 ok(!defined(evaluate_upgrade_perl('sierra_upgrade_supported', { version => '10.13', is_virtual => 1 })),

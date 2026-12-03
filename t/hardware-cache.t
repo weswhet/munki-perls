@@ -3,6 +3,7 @@ use strict;
 use warnings;
 
 use File::Temp qw(tempdir);
+use File::Path qw(mkpath);
 use POSIX ();
 use Scalar::Util qw(blessed);
 use Test::More 'no_plan';
@@ -134,6 +135,111 @@ my $lock_failure = cached_hardware_snapshot(
     collector => sub { return snapshot(7) },
 );
 is_deeply($lock_failure, snapshot(7), 'cache lock failure still returns live hardware');
+
+my %process_cache;
+my $boot_probes = 0;
+my $live_collections = 0;
+my $process_output = "$directory/process/ConditionalItems.plist";
+for (1 .. 21) {
+    my $result = cached_hardware_snapshot(
+        $process_output,
+        process_cache => \%process_cache,
+        boot_probe => sub {
+            $boot_probes++;
+            return 'same-process-boot';
+        },
+        collector => sub {
+            $live_collections++;
+            return snapshot(9);
+        },
+    );
+    is_deeply($result, snapshot(9), 'process cache returns the hardware snapshot');
+}
+is($boot_probes, 1, 'boot identifier is read once per process');
+is($live_collections, 1, 'hardware is collected once per process');
+
+my $second_output = "$directory/other/ConditionalItems.plist";
+cached_hardware_snapshot(
+    $second_output,
+    process_cache => \%process_cache,
+    boot_identifier => '',
+    collector => sub { $live_collections++; return snapshot(10) },
+);
+is($live_collections, 2, 'a different output path has a separate process-cache entry');
+
+my %write_failure_process_cache;
+my $process_write_collections = 0;
+my $process_write_output = "$directory/process-write/ConditionalItems.plist";
+mkpath(["$directory/process-write"], 0, 0777);
+for (1 .. 2) {
+    my $result = cached_hardware_snapshot(
+        $process_write_output,
+        process_cache => \%write_failure_process_cache,
+        boot_identifier => 'process-write-failure-boot',
+        collector => sub {
+            $process_write_collections++;
+            return snapshot(11);
+        },
+        cache_writer => sub { die "injected write failure\n" },
+    );
+    is_deeply($result, snapshot(11), 'process cache survives a disk-cache failure');
+}
+is($process_write_collections, 1, 'disk-cache failure result is memoized in-process');
+
+my $independent_calls = 0;
+for (1 .. 2) {
+    cached_hardware_snapshot(
+        "$directory/independent/ConditionalItems.plist",
+        boot_identifier => '',
+        collector => sub { $independent_calls++; return snapshot(12) },
+    );
+}
+is($independent_calls, 2, 'injected calls do not implicitly use process memoization');
+
+my $default_cache_collections = 0;
+my $default_cache_output = "$directory/default-cache/ConditionalItems.plist";
+for (1 .. 2) {
+    cached_hardware_snapshot(
+        $default_cache_output,
+        use_default_process_cache => 1,
+        boot_identifier => '',
+        collector => sub {
+            $default_cache_collections++;
+            return snapshot(13);
+        },
+    );
+}
+is(
+    $default_cache_collections, 1,
+    'injected calls can explicitly use the default process cache'
+);
+
+my $bypassed_cache_collections = 0;
+for (1 .. 2) {
+    cached_hardware_snapshot(
+        "$directory/bypassed-cache/ConditionalItems.plist",
+        use_default_process_cache => 0,
+        boot_identifier => '',
+        collector => sub {
+            $bypassed_cache_collections++;
+            return snapshot(14);
+        },
+    );
+}
+is(
+    $bypassed_cache_collections, 2,
+    'callers can explicitly bypass the default process cache'
+);
+
+eval {
+    cached_hardware_snapshot(
+        $output,
+        process_cache => [],
+        boot_identifier => '',
+        collector => sub { return snapshot(15) },
+    );
+};
+like($@, qr/process_cache must be a hash reference/, 'invalid process cache is rejected');
 
 unlink $cache;
 my $collection_log = "$directory/collections.log";

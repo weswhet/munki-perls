@@ -373,7 +373,9 @@ above needed it, once, at data-entry time.
   `<output>.munki-perls-hardware-cache.plist`. Its schema and `kern.boottime`
   identifier keep it valid only for the current boot. A malformed or stale
   cache—or any lock or write failure—falls back to live collection and never
-  prevents a perl from being written.
+  prevents a perl from being written. The snapshot is also memoized for the
+  life of the runner process, so a normal run reads the exact boot identifier
+  once even though many plugins consume the same hardware values.
 - Bundled subprocesses use allowlisted absolute paths and direct argument
   vectors. The shell is not invited; it tends to bring interpretation with it.
 - Virtual hardware is detected from the shared snapshot. Only the
@@ -384,6 +386,12 @@ above needed it, once, at data-entry time.
   CPU-gated releases, family and clock speed pulled from `sysctl`. Nothing
   shells out to `ioreg -a` anymore, which is convenient, because it never
   worked on Tiger's `ioreg` in the first place.
+
+Managed-user UUID lookup prefers Collaboration.framework on Leopard and newer,
+and confirms a native miss through the existing `dscl` lookup. Installed RAM
+similarly comes from `NSProcessInfo.physicalMemory` when the selector is
+available. Tiger and any bridge or framework failure retain the established
+`dscl` and `sysctl hw.memsize` subprocess fallbacks.
 
 Back to My Mac is queried through `scutil` only on Mojave and older and is
 always false on Catalina and newer, which settled that question rather neatly.
